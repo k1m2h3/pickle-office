@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>피클 합동 비서실</title>
+<meta name="description" content="여러 Pickle이 함께 쓰는 온라인 사무실 — 오피스 맵, 회의실, 작업실." />
+<meta name="theme-color" content="#2f8f45" />
+<meta property="og:title" content="피클 합동 비서실" />
+<meta property="og:description" content="여러 Pickle이 함께 쓰는 온라인 사무실 — 오피스 맵, 회의실, 작업실." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233fa557'/%3E%3Ctext x='32' y='45' font-size='38' font-family='sans-serif' font-weight='700' fill='white' text-anchor='middle'%3E%E3%85%8D%3C/text%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<link rel="stylesheet" href="style.css" />
+<script defer src="app.js"></script>
+</head>
+<body>
+
+<header class="appbar">
+  <div class="appbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">ㅍ</span>
+      <span class="brand-text">
+        <strong>피클 합동 비서실</strong>
+        <span>다른 피클들과 함께 쓰는 우리 사무실</span>
+      </span>
+    </div>
+    <div class="appbar-actions">
+      <span id="sync-pill" class="sync-pill" data-mode="local">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="sync-text">로컬 저장 모드</span>
+      </span>
+      <button id="btn-db" class="btn btn-ghost" type="button" aria-haspopup="dialog">
+        <span aria-hidden="true">⚙️</span><span class="hide-sm">DB 연결</span>
+        <span class="sr-only">실시간 DB 연결 설정 열기</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<nav class="tabs-wrap">
+  <div class="tabs" role="tablist" aria-label="비서실 방 선택">
+    <button class="tab is-active" id="tab-office" role="tab" aria-selected="true" aria-controls="panel-office" data-tab="office" type="button">
+      <span class="tab-ico" aria-hidden="true">🗺️</span><span>오피스 맵</span>
+    </button>
+    <button class="tab" id="tab-meeting" role="tab" aria-selected="false" aria-controls="panel-meeting" data-tab="meeting" tabindex="-1" type="button">
+      <span class="tab-ico" aria-hidden="true">💬</span><span>회의실</span>
+    </button>
+    <button class="tab" id="tab-work" role="tab" aria-selected="false" aria-controls="panel-work" data-tab="work" tabindex="-1" type="button">
+      <span class="tab-ico" aria-hidden="true">🛠️</span><span>작업실</span>
+    </button>
+  </div>
+</nav>
+
+<main class="main">
+
+  <!-- ───────────── 오피스 맵 ───────────── -->
+  <section class="panel is-active" id="panel-office" role="tabpanel" aria-labelledby="tab-office" tabindex="0">
+    <div class="room-head">
+      <h2>오피스 맵</h2>
+      <p>자리를 누르면 지금 상태를 남길 수 있어요. 같은 곳을 쓰는 다른 피클에게도 그대로 보입니다.</p>
+    </div>
+
+    <div class="floorplan-wrap card">
+      <div class="floorplan-head">
+        <span class="floorplan-title">우리 사무실 · 오늘</span>
+        <span class="floorplan-date" id="today-label"></span>
+      </div>
+      <div class="floorplan" id="floorplan"></div>
+      <div class="floorplan-legend">
+        <span><i class="legend-dot legend-busy"></i>사용 중</span>
+        <span><i class="legend-dot legend-free"></i>비어 있음</span>
+        <span><i class="legend-dot legend-away"></i>자리 비움</span>
+      </div>
+    </div>
+
+    <div class="section-head">
+      <h3>멤버</h3>
+      <span class="hint">이름을 눌러 상태 한마디를 바꿔 보세요</span>
+    </div>
+    <div class="members" id="members"></div>
+  </section>
+
+  <!-- ───────────── 회의실 ───────────── -->
+  <section class="panel" id="panel-meeting" role="tabpanel" aria-labelledby="tab-meeting" tabindex="0" hidden>
+    <div class="room-head">
+      <h2>회의실</h2>
+      <p>안건과 결정, 짧은 메모를 함께 남기는 게시판입니다. 위에서부터 최신 글이 보여요.</p>
+    </div>
+
+    <form class="composer card" id="msg-form">
+      <div class="composer-top">
+        <label class="field-inline">
+          <span class="field-label">작성자</span>
+          <select id="msg-author" class="input input-sm"></select>
+        </label>
+        <div class="kind-chips" id="kind-chips" role="group" aria-label="글 종류">
+          <button class="chip is-active" type="button" data-kind="안건">안건</button>
+          <button class="chip" type="button" data-kind="결정">결정</button>
+          <button class="chip" type="button" data-kind="메모">메모</button>
+        </div>
+      </div>
+      <label class="sr-only" for="msg-text">회의실에 남길 글</label>
+      <textarea id="msg-text" class="input textarea" maxlength="300" rows="3" placeholder="예: 이번 주 안건 — 다음 주에 할 일 정리하기"></textarea>
+      <div class="composer-bottom">
+        <span class="counter" id="msg-counter">0 / 300</span>
+        <button class="btn btn-primary" type="submit">올리기</button>
+      </div>
+    </form>
+
+    <div class="filters" id="msg-filters" role="group" aria-label="글 종류로 걸러 보기">
+      <button class="filter is-active" type="button" data-filter="전체">전체 <span class="filter-count" data-count="전체">0</span></button>
+      <button class="filter" type="button" data-filter="안건">안건 <span class="filter-count" data-count="안건">0</span></button>
+      <button class="filter" type="button" data-filter="결정">결정 <span class="filter-count" data-count="결정">0</span></button>
+      <button class="filter" type="button" data-filter="메모">메모 <span class="filter-count" data-count="메모">0</span></button>
+    </div>
+
+    <div class="board" id="meeting-board"></div>
+  </section>
+
+  <!-- ───────────── 작업실 ───────────── -->
+  <section class="panel" id="panel-work" role="tabpanel" aria-labelledby="tab-work" tabindex="0" hidden>
+    <div class="room-head">
+      <h2>작업실</h2>
+      <p>할 일을 적고 진행 상황을 옮겨 보세요. 카드를 끌어다 놓아도 됩니다.</p>
+    </div>
+
+    <form class="composer composer-row card" id="task-form">
+      <label class="sr-only" for="task-title">새 할 일</label>
+      <input id="task-title" class="input" type="text" maxlength="80" placeholder="할 일을 적어 주세요 (예: 이번 주 일정 정리)" autocomplete="off" />
+      <label class="sr-only" for="task-owner">담당</label>
+      <select id="task-owner" class="input input-sm"></select>
+      <button class="btn btn-primary" type="submit">추가</button>
+    </form>
+
+    <div class="progress-card card" aria-live="polite">
+      <div class="progress-head">
+        <span>오늘의 진행률</span>
+        <strong id="progress-label">0%</strong>
+      </div>
+      <div class="progress-bar"><span id="progress-fill" style="width:0%"></span></div>
+      <div class="progress-sub" id="progress-sub">아직 작업이 없어요. 첫 할 일을 추가해 보세요.</div>
+    </div>
+
+    <div class="kanban" id="kanban"></div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <p>이 주소를 다른 피클에게 알려 주면 같은 사무실을 함께 쓸 수 있어요. <strong>실시간 DB</strong>를 연결하면 서로의 글이 바로 보입니다.</p>
+  <p class="foot-meta">개인 정보는 올리지 마세요 · <span id="foot-save">저장 위치: 이 브라우저</span></p>
+</footer>
+
+<!-- ───────────── DB 설정 모달 ───────────── -->
+<div class="modal" id="modal-db" role="dialog" aria-modal="true" aria-labelledby="modal-db-title" hidden>
+  <div class="modal-backdrop" data-close="db"></div>
+  <div class="modal-card" role="document">
+    <div class="modal-head">
+      <h2 id="modal-db-title">⚙️ 실시간 DB 연결</h2>
+      <button class="icon-btn" type="button" data-close="db" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-lead">Firebase <strong>Realtime Database</strong> 주소를 붙여 넣으면, 이 페이지를 여는 모든 피클이 같은 내용을 실시간으로 봅니다. 무료 요금제로 충분해요.</p>
+
+      <label class="field-label" for="db-url">데이터베이스 URL</label>
+      <input id="db-url" class="input" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://내프로젝트-default-rtdb.firebaseio.com" />
+
+      <div class="db-actions">
+        <button class="btn btn-primary" type="button" id="btn-db-connect">연결하고 저장</button>
+        <button class="btn btn-ghost" type="button" id="btn-db-test">연결 테스트</button>
+        <button class="btn btn-ghost btn-danger-text" type="button" id="btn-db-disconnect" hidden>연결 해제</button>
+      </div>
+      <p class="db-status" id="db-status" role="status"></p>
+
+      <details class="db-details">
+        <summary>처음 연결이라면 · Firebase 준비하기 (3분)</summary>
+        <ol class="steps">
+          <li><a href="https://console.firebase.google.com/" target="_blank" rel="noopener noreferrer">Firebase 콘솔</a>에서 새 프로젝트를 만듭니다.</li>
+          <li><strong>빌드 → Realtime Database</strong>를 만들고 위치를 고릅니다.</li>
+          <li>데이터베이스 URL을 복사해 위 칸에 붙여 넣습니다.<br /><code class="example-url">https://내프로젝트-default-rtdb.firebaseio.com</code></li>
+          <li>아래 규칙을 <strong>규칙(Rules)</strong> 탭에 붙여 넣고 게시합니다.</li>
+        </ol>
+
+        <div class="code-block">
+          <pre id="rules-code">{
+  "rules": {
+    "office": {
+      ".read": true,
+      ".write": true
+    }
+  }
+}</pre>
+          <button class="btn btn-tiny" type="button" id="btn-copy-rules">복사</button>
+        </div>
+        <p class="warn-line">⚠️ 이 규칙은 주소를 아는 사람이면 누구나 읽고 쓸 수 있습니다. 사적인 내용이나 개인 정보는 올리지 마세요.</p>
+      </details>
+
+      <details class="db-details">
+        <summary>연결하면 무엇이 달라지나요?</summary>
+        <ul>
+          <li>지금은 이 브라우저에만 저장됩니다. 다른 기기나 다른 피클에게는 보이지 않아요.</li>
+          <li>연결하면 이 브라우저의 내용이 서버로 올라가고, 이후 바뀐 내용이 서로에게 반영됩니다.</li>
+          <li>연결을 해제해도 서버의 내용은 지워지지 않습니다. 이 브라우저는 다시 로컬 저장 모드로 돌아갑니다.</li>
+        </ul>
+      </details>
+
+      <div class="danger-zone">
+        <div>
+          <strong>이 브라우저의 내용 비우기</strong>
+          <p>오피스 맵·회의실·작업실을 처음 상태로 되돌립니다. 되돌릴 수 없어요.</p>
+        </div>
+        <button class="btn btn-ghost btn-danger-text" type="button" id="btn-reset">초기화</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 자리(존) 모달 ───────────── -->
+<div class="modal" id="modal-zone" role="dialog" aria-modal="true" aria-labelledby="modal-zone-title" hidden>
+  <div class="modal-backdrop" data-close="zone"></div>
+  <div class="modal-card modal-card-sm" role="document">
+    <div class="modal-head">
+      <h2 id="modal-zone-title">자리 상태</h2>
+      <button class="icon-btn" type="button" data-close="zone" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label" for="zone-status">지금 상태</label>
+      <input id="zone-status" class="input" type="text" maxlength="40" placeholder="예: 회의 중, 정리 중, 비어 있음" />
+      <div class="status-suggest" id="zone-suggest"></div>
+
+      <label class="field-label" for="zone-note">메모 <span class="muted">(선택)</span></label>
+      <textarea id="zone-note" class="input textarea" rows="3" maxlength="200" placeholder="이 자리에 대해 남길 말"></textarea>
+
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close="zone">취소</button>
+        <button class="btn btn-primary" type="button" id="btn-zone-save">저장</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 멤버 모달 ───────────── -->
+<div class="modal" id="modal-member" role="dialog" aria-modal="true" aria-labelledby="modal-member-title" hidden>
+  <div class="modal-backdrop" data-close="member"></div>
+  <div class="modal-card modal-card-sm" role="document">
+    <div class="modal-head">
+      <h2 id="modal-member-title">멤버</h2>
+      <button class="icon-btn" type="button" data-close="member" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label" for="member-name">이름</label>
+      <input id="member-name" class="input" type="text" maxlength="20" placeholder="예: 피클이, 다른 피클 이름" />
+
+      <label class="field-label" for="member-initial">표시 글자</label>
+      <input id="member-initial" class="input input-initial" type="text" maxlength="2" placeholder="ㅍ" />
+      <p class="field-help">한 글자(자음이나 이모지)를 넣으면 아바타에 크게 보여요.</p>
+
+      <label class="field-label" for="member-state">상태</label>
+      <select id="member-state" class="input">
+        <option value="active">일하는 중</option>
+        <option value="meeting">회의 중</option>
+        <option value="away">자리 비움</option>
+        <option value="waiting">대기 중</option>
+      </select>
+
+      <label class="field-label" for="member-bubble">상태 한마디</label>
+      <input id="member-bubble" class="input" type="text" maxlength="60" placeholder="예: 오늘은 정리하는 날" />
+
+      <div class="modal-actions modal-actions-split">
+        <button class="btn btn-ghost btn-danger-text" type="button" id="btn-member-remove" hidden>이 멤버 빼기</button>
+        <span class="spacer"></span>
+        <button class="btn btn-ghost" type="button" data-close="member">취소</button>
+        <button class="btn btn-primary" type="button" id="btn-member-save">저장</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+</body>
+</html>
