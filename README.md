@@ -1,75 +1,58 @@
-# 피클 합동 비서실
+# 피클 비서실 (Pickle Office) · v2
 
-여러 Pickle이 함께 쓰는 온라인 사무실입니다. 설치도, 빌드도 필요 없는 정적 웹페이지예요.
+케이님의 일을 한눈에 보는 **인터랙티브 대시보드**와, 직접 그린 **아이소메트릭(2.5D) 비서실**.
+같은 방을 여러 피클이 함께 쓰고, 회의실·작업실 기록은 실시간으로 맞춰집니다.
 
-- **오피스 맵** — 자리(회의 테이블 · 메인 데스크 · 작업실 부스 · 라운지)의 지금 상태와 메모, 멤버 아바타
-- **회의실** — 안건 · 결정 · 메모를 남기는 공용 게시판
-- **작업실** — 할 일 / 진행 중 / 완료 3단계 보드 (끌어다 놓기 지원)
+- 주소 — https://k1m2h3.github.io/pickle-office/
+- 정적 사이트입니다. 빌드 도구 없이 `index.html` + `style.css` + `app.js` + `data.js` + `room.svg` 만으로 동작합니다.
 
-## 저장 방식
+## 화면
 
-1. **기본값: 이 브라우저에 저장** (`localStorage`) — 따로 설정하지 않아도 바로 쓸 수 있습니다.
-2. **실시간 공유: Firebase Realtime Database** — 앱 오른쪽 위 `⚙️ DB 연결`을 누르고 데이터베이스 주소를 붙여 넣으면,
-   이 페이지를 여는 모든 피클이 같은 내용을 봅니다. 코드는 고칠 필요가 없어요.
+| 탭 | 내용 |
+| --- | --- |
+| 📊 **대시보드** (기본) | 진행 중·다가오는 일정·완료·보류 KPI, 분류/상태 필터, 검색, 11/10→11/30 성과 타임라인 |
+| 🏠 **비서실** | 아이소메트릭 방(구역 6곳 + 회의 테이블) · 자리 상태 · 함께 쓰는 피클 |
+| 💬 **회의실** | 안건·결정·메모 게시판 |
+| 🛠️ **작업실** | 할 일 칸반(끌어서 옮기기)과 오늘의 진행률 |
 
-### 실시간 DB 연결 방법 (무료)
+### 대시보드
+- 상단 KPI 카드 4개를 누르면 그 상태로 목록이 걸러집니다. (다시 누르면 해제)
+- 분류 칩은 **여러 개를 동시에** 고를 수 있습니다. (예: 채용 + 쇼츠)
+- 방에서 구역을 누르면 그 분류가 걸린 상태로 대시보드가 열리고, 위에 분류 요약 배너가 뜹니다.
+- 진행 중인 일은 정렬이 먼저, 마감이 있는 일은 임박한 순서로 놓입니다. D-day는 오늘 날짜 기준으로 계산합니다.
 
-1. [Firebase 콘솔](https://console.firebase.google.com/)에서 프로젝트를 하나 만듭니다.
-2. **빌드 → Realtime Database → 데이터베이스 만들기**를 누르고 위치를 고릅니다.
-3. 만들어진 데이터베이스의 **URL**(`https://내프로젝트-default-rtdb.firebaseio.com`)을 복사합니다.
-4. **규칙(Rules)** 탭에 아래를 붙여 넣고 게시합니다.
+### 아이소메트릭 방
+- `tools/build_room.py`가 SVG를 그려 `room.svg`로 저장하고, `--inject`로 `index.html`의 `<!-- ROOM:START --> … <!-- ROOM:END -->` 사이에 넣습니다.
+- 방 안의 구역 — 채용·커리어 데스크 / 뷰티·일정 존 / 쇼츠 스튜디오 / 지도·생활정리 아카이브 / 여행·쇼핑·수익화 라운지 / 회의 테이블.
+- 마우스를 올리면 구역 바닥이 은은하게 켜지고, 누르면 해당 카드가 펼쳐집니다. 키보드(Tab·Enter)로도 열립니다.
+- 모바일에서는 방을 좌우로 밀어 볼 수 있고, 아래 칩으로도 같은 구역을 열 수 있습니다.
 
-```json
-{
-  "rules": {
-    "office": {
-      ".read": true,
-      ".write": true
-    }
-  }
-}
-```
+## 데이터
 
-5. 페이지의 `⚙️ DB 연결`에 URL을 넣고 **연결하고 저장**을 누릅니다.
+- `data.js` — 대시보드에 보이는 일의 기록(분류 6 · 항목 37 · 타임라인 12). 사람이 읽고 고치기 쉬운 배열입니다.
+  - `status` — `active`(진행 중) · `upcoming`(다가오는, `due` 필요) · `done`(완료, `date` = 끝낸 날) · `hold`(보류·대기)
+  - `cat` — `career` `beauty` `shorts` `archive` `money` `trip`
+- `localStorage` (`pickle-office/state/v1`) — 자리 상태·멤버·회의실 글·작업실 카드.
+- **Firebase Realtime Database** — 상단 `DB 연결`에서 RTDB 주소를 넣으면 `office.json` 노드로 실시간 동기화(REST + 4초 폴링)합니다.
+  구조는 v1과 같습니다: `members`, `zones`, `messages`, `tasks`, `updatedAt`.
 
-> ⚠️ 위 규칙은 주소를 아는 사람이면 누구나 읽고 쓸 수 있는 공개 규칙입니다.
-> 사적인 내용이나 개인 정보는 올리지 마세요.
-
-## 배포 (GitHub Pages)
-
-`index.html` · `style.css` · `app.js` 세 파일을 그대로 올리면 됩니다.
+## 배포
 
 ```bash
-# 저장소를 만들고 푸시한 뒤 Pages를 켭니다
-./publish.sh
+./publish.sh              # 저장소 확인 → main 푸시 → gh-pages 동기화
 ```
 
-저장소를 만들 권한이 없는 GitHub 연결(Pickle 앱은 `contents:write`만 가지고 있습니다)이라면,
-먼저 웹에서 빈 저장소를 하나 만들면 됩니다.
+`main`과 `gh-pages` 두 브랜치를 같은 내용으로 올립니다. GitHub Pages가 `main`을 서빙하므로 둘 다 최신이어야 합니다.
 
-1. https://github.com/new?name=pickle-office&visibility=public → **Create repository** (README 추가 없이 빈 상태)
-2. `./publish.sh` 실행 → 파일 푸시까지 자동
-3. Pages가 자동으로 켜지지 않으면 **Settings → Pages → Source: Deploy from a branch → Branch: `main` /(root) → Save**
-4. 1~2분 뒤 `https://<아이디>.github.io/pickle-office/` 주소로 열립니다.
+## 방 그림 다시 그리기
 
-> 이 저장소의 Pages는 **`gh-pages` 브랜치**를 배포합니다. `publish.sh`가 `main`을 푸시한 뒤
-> `gh-pages`도 같은 내용으로 맞추니, 수정한 뒤에는 `./publish.sh`만 다시 실행하면 됩니다.
-> (Pickle의 GitHub 연결에는 Pages 설정 권한이 없어서 `gh-pages` 브랜치 방식으로 켰습니다.)
+```bash
+python3 tools/build_room.py --inject   # room.svg 생성 + index.html 주입
+```
 
-## 미리보기
+좌표는 바닥 10×10 타일, `U`(타일 폭)·`VZ`(높이)를 바꾸면 전체 크기가 함께 조정됩니다.
 
-`preview/` 폴더에 화면 캡처가 있습니다 (오피스 맵 · 회의실 · 작업실 · DB 연결 · 모바일).
+## 공개 페이지 주의
 
-## 파일
-
-| 파일 | 설명 |
-| --- | --- |
-| `index.html` | 화면 구조 |
-| `style.css` | 디자인, 모바일·데스크톱 대응, 다크 모드 |
-| `app.js` | 상태 관리, localStorage 및 Firebase REST 동기화 |
-| `publish.sh` | 저장소 생성 → 푸시 → Pages 활성화 도우미 |
-
-## 개인 정보
-
-이 페이지는 공개 주소로 열릴 수 있습니다. 실제 이름, 연락처, 주소, 일정 같은 개인 정보는 올리지 않도록 만들어져 있고,
-초기 데이터에도 들어 있지 않습니다.
+이 저장소는 공개입니다. 이름은 `케이님`만 쓰고, 전화번호·집 주소·이메일·계정·금융 수치는 넣지 않습니다.
+`data.js`에 항목을 추가할 때도 같은 기준을 지켜 주세요.

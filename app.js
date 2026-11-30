@@ -1,7 +1,10 @@
 /* ══════════════════════════════════════════════════════════════
-   피클 합동 비서실 — app.js
-   저장 방식: 기본 localStorage, Firebase Realtime Database 주소를
-   연결하면 자동으로 실시간 동기화(REST + 4초 폴링)로 바뀝니다.
+   피클 비서실 v2 — app.js
+   · 대시보드: 진행/일정/완료/보류 + 분류·검색 필터 + 타임라인
+   · 비서실: 직접 그린 아이소메트릭 방(room.svg) 위 인터랙션
+   · 회의실·작업실·실시간 DB 동기화는 v1 그대로 유지
+   저장 방식: 기본 localStorage, Firebase RTDB 주소를 연결하면
+   자동으로 실시간 동기화(REST + 4초 폴링)로 바뀝니다.
    ══════════════════════════════════════════════════════════════ */
 
 (function () {
@@ -39,6 +42,19 @@
     { id: 'doing', name: '진행 중' },
     { id: 'done', name: '완료' }
   ];
+
+  // 방 안의 구역 → 대시보드 분류
+  var ROOM_ZONES = {
+    career: { cats: ['career'], icon: '💼', name: '채용·커리어' },
+    beauty: { cats: ['beauty'], icon: '💄', name: '뷰티·일정' },
+    studio: { cats: ['shorts'], icon: '🎬', name: '쇼츠·스튜디오' },
+    archive: { cats: ['archive'], icon: '🗺️', name: '지도·생활정리' },
+    lounge: { cats: ['money', 'trip'], icon: '✈️', name: '여행·쇼핑·수익화' },
+    desk: { cats: null, icon: '🟢', name: '피클이의 데스크' },
+    meeting: { tab: 'meeting', icon: '🗣️', name: '회의 테이블' }
+  };
+
+  var STATUS_ORDER = { active: 0, upcoming: 1, hold: 2, done: 3 };
 
   /* ── 작은 도우미 ─────────────────────────── */
 
@@ -93,7 +109,6 @@
     if (!box) return;
     box.textContent = message;
     box.hidden = false;
-    // 레이아웃 확정 후 클래스 적용
     void box.offsetWidth;
     box.classList.add('is-show');
     if (toastTimer) clearTimeout(toastTimer);
@@ -108,10 +123,7 @@
   function defaultState() {
     var zones = {};
     ZONE_META.forEach(function (z) {
-      zones[z.id] = {
-        status: ZONE_DEFAULTS[z.id].status,
-        note: ZONE_DEFAULTS[z.id].note
-      };
+      zones[z.id] = { status: ZONE_DEFAULTS[z.id].status, note: ZONE_DEFAULTS[z.id].note };
     });
     return {
       v: 1,
@@ -121,7 +133,7 @@
         name: '피클이',
         initial: 'ㅍ',
         state: 'active',
-        bubble: '오늘도 사무실 지키는 중',
+        bubble: '오늘은 비서실을 v2로 올렸어요',
         role: '나의 피클',
         fixed: true
       }],
@@ -206,7 +218,8 @@
     filter: '전체',
     editingZone: null,
     editingMember: null,
-    lastFocus: null
+    lastFocus: null,
+    dash: { status: 'all', cats: [], q: '' }
   };
 
   /* ── 저장 ────────────────────────────────── */
@@ -214,9 +227,7 @@
   function persistLocal() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(app.state));
-    } catch (e) {
-      // 저장 공간이 가득 찬 경우 조용히 넘어간다.
-    }
+    } catch (e) { /* 저장 공간이 가득 찬 경우 조용히 넘어간다. */ }
     updateFooter();
   }
 
@@ -261,7 +272,7 @@
     pill.title = titleMap[mode] || '';
   }
 
-  /* ── Firebase REST 동기화 ────────────────── */
+  /* ── Firebase REST 동기화 (v1 그대로) ────── */
 
   function normalizeDbUrl(raw) {
     var url = String(raw || '').trim();
@@ -430,7 +441,445 @@
     updateFooter();
   }
 
-  /* ── 렌더: 오피스 맵 ─────────────────────── */
+  /* ══════════════════════════════════════════
+     대시보드
+     ══════════════════════════════════════════ */
+
+  function D() {
+    return window.PICKLE_DATA || { items: [], categories: [], status: {}, timeline: [] };
+  }
+
+  function catById(id) {
+    var found = null;
+    D().categories.forEach(function (c) { if (c.id === id) found = c; });
+    return found;
+  }
+
+  function parseDate(value) {
+    if (!value) return null;
+    var m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+    if (!m) {
+      var d = new Date(value);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    return new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
+  }
+
+  function dayDiff(date) {
+    if (!date) return null;
+    var now = new Date();
+    var a = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var b = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    return Math.round((b - a) / 86400000);
+  }
+
+  function dueLabel(item) {
+    if (item.status === 'done') {
+      var d = parseDate(item.date);
+      return d ? (d.getMonth() + 1) + '/' + d.getDate() + ' 완료' : '';
+    }
+    if (!item.due) return '';
+    var due = parseDate(item.due);
+    var diff = dayDiff(due);
+    if (diff === null) return '';
+    var hm = item.due.length > 10 ? ' ' + pad2(due.getHours()) + ':' + pad2(due.getMinutes()) : '';
+    if (diff === 0) return 'D-DAY' + hm;
+    if (diff > 0) return 'D-' + diff + hm;
+    return 'D+' + Math.abs(diff) + ' 지남';
+  }
+
+  function dueSoon(item) {
+    if (!item.due) return false;
+    var diff = dayDiff(parseDate(item.due));
+    return diff !== null && diff <= 7;
+  }
+
+  function matchQuery(item, q) {
+    if (!q) return true;
+    var hay = (item.title + ' ' + (item.detail || '') + ' ' + (item.tags || []).join(' ') + ' ' +
+      (catById(item.cat) ? catById(item.cat).name : '')).toLowerCase();
+    return hay.indexOf(q.toLowerCase()) >= 0;
+  }
+
+  function dashItems() {
+    var d = app.dash;
+    return D().items.filter(function (it) {
+      if (d.status !== 'all' && it.status !== d.status) return false;
+      if (d.cats.length && d.cats.indexOf(it.cat) < 0) return false;
+      if (!matchQuery(it, d.q)) return false;
+      return true;
+    });
+  }
+
+  function countBy(status) {
+    return D().items.filter(function (it) { return it.status === status; }).length;
+  }
+
+  function nearestDue() {
+    var best = null;
+    D().items.forEach(function (it) {
+      if (it.status !== 'upcoming' || !it.due) return;
+      var d = parseDate(it.due);
+      if (!best || d < best.date) best = { date: d, item: it };
+    });
+    return best;
+  }
+
+  function renderDate() {
+    var el = $('#dash-date');
+    if (!el) return;
+    var now = new Date();
+    var days = ['일', '월', '화', '수', '목', '금', '토'];
+    el.textContent = now.getFullYear() + '년 ' + (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' +
+      days[now.getDay()] + '요일';
+  }
+
+  function renderKPIs() {
+    var box = $('#kpis');
+    if (!box) return;
+    var active = countBy('active');
+    var upcoming = countBy('upcoming');
+    var done = countBy('done');
+    var hold = countBy('hold');
+    var near = nearestDue();
+
+    var nearCap = '예정된 일정 없음';
+    if (near) {
+      var dd = near.date;
+      var timePart = near.item.due.indexOf('T') > 0
+        ? ' ' + pad2(dd.getHours()) + ':' + pad2(dd.getMinutes()) : '';
+      nearCap = (dd.getMonth() + 1) + '/' + dd.getDate() + timePart + ' · ' +
+        dueLabel(near.item).replace(/\s*\d+:\d+$/, '');
+    }
+
+    var cards = [
+      { key: 'active', icon: '🟢', label: '진행 중', n: active, cap: '지금 피클이가 굴리는 중', tone: 'active' },
+      { key: 'upcoming', icon: '🔔', label: '다가오는 일정', n: upcoming, tone: 'upcoming', cap: nearCap },
+      { key: 'done', icon: '✅', label: '완료한 일', n: done, cap: '비서실에 쌓인 성과', tone: 'done' },
+      { key: 'hold', icon: '⏸️', label: '보류·대기', n: hold, cap: '케이님 결정을 기다리는 중', tone: 'hold' }
+    ];
+
+    box.innerHTML = cards.map(function (c) {
+      var on = app.dash.status === c.key;
+      return '' +
+        '<button type="button" class="kpi kpi-' + c.tone + (on ? ' is-on' : '') + '" data-kpi="' + c.key + '" ' +
+          'aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          '<span class="kpi-ico" aria-hidden="true">' + c.icon + '</span>' +
+          '<span class="kpi-body">' +
+            '<span class="kpi-label">' + esc(c.label) + '</span>' +
+            '<span class="kpi-n">' + c.n + '</span>' +
+          '</span>' +
+          '<span class="kpi-cap">' + esc(c.cap) + '</span>' +
+        '</button>';
+    }).join('');
+
+    var sub = $('#dash-sub');
+    if (sub) {
+      var nearest = '';
+      if (near) {
+        var dd = dueLabel(near.item);
+        nearest = ' · 다음 일정 ' + dd;
+      }
+      sub.textContent = '비서실에 정리된 ' + D().items.length + '건 가운데 ' + active + '건이 진행 중' + nearest;
+    }
+  }
+
+  function renderStatusChips() {
+    var box = $('#status-chips');
+    if (!box) return;
+    var counts = { all: D().items.length, active: countBy('active'), upcoming: countBy('upcoming'), hold: countBy('hold'), done: countBy('done') };
+    $all('.chip2', box).forEach(function (btn) {
+      var key = btn.getAttribute('data-status');
+      btn.classList.toggle('is-active', app.dash.status === key);
+      btn.setAttribute('aria-pressed', app.dash.status === key ? 'true' : 'false');
+      var n = btn.querySelector('[data-n]');
+      if (n) n.textContent = counts[key] || 0;
+    });
+  }
+
+  function renderCatChips() {
+    var box = $('#cat-chips');
+    if (!box) return;
+    var active = app.dash.cats;
+    box.innerHTML = D().categories.map(function (c) {
+      var n = D().items.filter(function (it) { return it.cat === c.id; }).length;
+      var on = active.indexOf(c.id) >= 0;
+      return '<button type="button" class="chip2 chip2-cat' + (on ? ' is-active' : '') + '" ' +
+        'data-cat="' + esc(c.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<span class="chip2-ico" aria-hidden="true">' + c.icon + '</span>' + esc(c.name) +
+        ' <span class="chip2-n">' + n + '</span></button>';
+    }).join('');
+  }
+
+  function itemCard(it) {
+    var cat = catById(it.cat);
+    var due = dueLabel(it);
+    var st = D().status[it.status] || { label: it.status, tone: it.status };
+    var tags = (it.tags || []).map(function (t) { return '<span class="tag">#' + esc(t) + '</span>'; }).join('');
+    var dueCls = '';
+    if (it.status === 'upcoming') {
+      var diff = dayDiff(parseDate(it.due));
+      if (diff !== null && diff <= 2) dueCls = ' is-soon';
+    }
+    return '' +
+      '<article class="item item-' + esc(it.status) + '" data-item="' + esc(it.id) + '">' +
+        '<div class="item-top">' +
+          '<span class="pill pill-' + esc(st.tone) + '"><i aria-hidden="true"></i>' + esc(st.label) + '</span>' +
+          (due ? '<span class="item-due' + dueCls + '">' + esc(due) + '</span>' : '') +
+          '<span class="item-cat" title="' + esc(cat ? cat.name : '') + '" aria-hidden="true">' + (cat ? cat.icon : '') + '</span>' +
+        '</div>' +
+        '<h4 class="item-title">' + esc(it.title) + '</h4>' +
+        (it.detail ? '<p class="item-detail">' + esc(it.detail) + '</p>' : '') +
+        (tags ? '<div class="item-tags">' + tags + '</div>' : '') +
+      '</article>';
+  }
+
+  function renderResults() {
+    var box = $('#dash-results');
+    if (!box) return;
+    var list = dashItems();
+    var countEl = $('#dash-count');
+    if (countEl) {
+      countEl.textContent = list.length === D().items.length
+        ? '전체 ' + list.length + '건'
+        : list.length + '건 / 전체 ' + D().items.length + '건';
+    }
+    var reset = $('#dash-reset');
+    if (reset) reset.hidden = !(app.dash.status !== 'all' || app.dash.cats.length || app.dash.q);
+
+    if (!list.length) {
+      box.innerHTML = '<div class="empty empty-big"><strong>조건에 맞는 일이 없어요.</strong>' +
+        '검색어를 줄이거나 필터를 풀어 보세요.</div>';
+      return;
+    }
+
+    var cats = D().categories.filter(function (c) {
+      return list.some(function (it) { return it.cat === c.id; });
+    });
+
+    box.innerHTML = cats.map(function (c) {
+      var items = list.filter(function (it) { return it.cat === c.id; })
+        .sort(function (a, b) {
+          var s = (STATUS_ORDER[a.status] || 9) - (STATUS_ORDER[b.status] || 9);
+          if (s !== 0) return s;
+          var da = a.due ? parseDate(a.due).getTime() : 0;
+          var db = b.due ? parseDate(b.due).getTime() : 0;
+          if (da && db) return da - db;
+          var xa = a.date ? parseDate(a.date).getTime() : 0;
+          var xb = b.date ? parseDate(b.date).getTime() : 0;
+          return xb - xa;
+        });
+      var nActive = items.filter(function (i) { return i.status === 'active'; }).length;
+      return '' +
+        '<section class="cat-group">' +
+          '<div class="cat-head">' +
+            '<span class="cat-ico" aria-hidden="true">' + c.icon + '</span>' +
+            '<h3>' + esc(c.name) + '</h3>' +
+            '<span class="cat-n">' + items.length + '</span>' +
+            (nActive ? '<span class="cat-live">진행 중 ' + nActive + '</span>' : '') +
+            '<span class="cat-desc">' + esc(c.desc) + '</span>' +
+          '</div>' +
+          '<div class="cat-items">' + items.map(itemCard).join('') + '</div>' +
+        '</section>';
+    }).join('');
+  }
+
+  function renderCatBanner() {
+    var el = $('#cat-banner');
+    if (!el) return;
+    if (!app.dash.cats.length) { el.hidden = true; el.innerHTML = ''; return; }
+    var cats = app.dash.cats.map(catById).filter(Boolean);
+    var list = dashItems();
+    var n = list.length;
+    var nActive = list.filter(function (i) { return i.status === 'active'; }).length;
+    var nSoon = list.filter(function (i) { return i.status === 'upcoming' && dueSoon(i); }).length;
+    el.hidden = false;
+    el.innerHTML = '<span class="banner-ico" aria-hidden="true">' + cats.map(function (c) { return c.icon; }).join('') + '</span>' +
+      '<span class="banner-text"><strong>' + cats.map(function (c) { return esc(c.name); }).join(' + ') + '</strong>' +
+      '<span>' + n + '건' + (nActive ? ' · 진행 중 ' + nActive : '') + (nSoon ? ' · 이번 주 마감 ' + nSoon : '') + '</span></span>' +
+      '<button type="button" class="banner-x" id="banner-x" aria-label="분류 필터 닫기">✕</button>';
+  }
+
+  function renderTimeline() {
+    var box = $('#timeline');
+    if (!box) return;
+    box.innerHTML = D().timeline.map(function (t, i) {
+      var d = parseDate(t.date);
+      var day = d ? (d.getMonth() + 1) + '/' + d.getDate() : '';
+      var cat = catById(t.cat);
+      return '' +
+        '<details class="tl-item"' + (i === 0 ? ' open' : '') + '>' +
+          '<summary class="tl-summary">' +
+            '<span class="tl-date">' + esc(day) + '</span>' +
+            '<span class="tl-dot" aria-hidden="true">' + (cat ? cat.icon : '•') + '</span>' +
+            '<span class="tl-title">' + esc(t.title) + '</span>' +
+            '<span class="tl-chev" aria-hidden="true">⌄</span>' +
+          '</summary>' +
+          '<p class="tl-body">' + esc(t.detail) + '</p>' +
+        '</details>';
+    }).join('');
+  }
+
+  function renderDashboard() {
+    renderDate();
+    renderKPIs();
+    renderStatusChips();
+    renderCatChips();
+    renderResults();
+    renderCatBanner();
+    renderTimeline();
+  }
+
+  function setDash(patch, opts) {
+    Object.keys(patch).forEach(function (k) { app.dash[k] = patch[k]; });
+    renderKPIs();
+    renderStatusChips();
+    renderCatChips();
+    renderResults();
+    renderCatBanner();
+    if (opts && opts.scroll) {
+      var el = $('#cat-banner');
+      var target = (el && !el.hidden) ? el : $('#dash-results');
+      if (target && target.scrollIntoView) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }
+
+  /* ══════════════════════════════════════════
+     비서실 — 아이소메트릭 방
+     ══════════════════════════════════════════ */
+
+  function setHot(zone, on) {
+    $all('[data-zone="' + zone + '"]').forEach(function (el) {
+      el.classList.toggle('is-hot', on);
+    });
+  }
+
+  function openRoomZone(key) {
+    var meta = ROOM_ZONES[key];
+    if (!meta) return;
+    if (meta.tab) {
+      selectTab(meta.tab);
+      toast('회의 테이블 — 회의실로 왔어요');
+      return;
+    }
+    app.dash.status = 'all';
+    app.dash.q = '';
+    var q = $('#dash-q');
+    if (q) q.value = '';
+    app.dash.cats = meta.cats ? meta.cats.slice() : [];
+    selectTab('dashboard');
+    renderDashboard();
+    var target = $('#cat-banner');
+    if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast(meta.name + (meta.cats ? ' 카드를 펼쳤어요' : ' — 전체 보기'));
+  }
+
+  function buildRoomLabels() {
+    var layer = $('#room-labels');
+    if (!layer) return;
+    var zones = $all('.rzone').filter(function (z) { return !z.getAttribute('data-nolabel'); });
+    layer.innerHTML = zones.map(function (z) {
+      var key = z.getAttribute('data-zone');
+      var label = z.getAttribute('data-label') || key;
+      var lx = parseFloat(z.getAttribute('data-lx') || '0');
+      var ly = parseFloat(z.getAttribute('data-ly') || '0');
+      return '<button type="button" class="room-label" data-zone="' + esc(key) + '" ' +
+        'style="left:' + (lx / 1000 * 100).toFixed(3) + '%;top:' + (ly / 610 * 100).toFixed(3) + '%" ' +
+        'aria-label="' + esc(label.replace(/^[^\s]+\s/, '')) + ' 구역 열기">' +
+        '<span class="rl-ico" aria-hidden="true">' + esc(label.split(' ')[0]) + '</span>' +
+        '<span class="rl-txt">' + esc(label.split(' ').slice(1).join(' ')) + '</span>' +
+        (label.indexOf('데스크') >= 0 ? '<span class="rl-dot" data-state="active"></span>' : '') +
+        '</button>';
+    }).join('');
+
+    layer.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-zone]');
+      if (btn) openRoomZone(btn.getAttribute('data-zone'));
+    });
+    layer.addEventListener('mouseover', function (e) {
+      var btn = e.target.closest('[data-zone]');
+      if (btn) setHot(btn.getAttribute('data-zone'), true);
+    });
+    layer.addEventListener('mouseout', function (e) {
+      var btn = e.target.closest('[data-zone]');
+      if (btn) setHot(btn.getAttribute('data-zone'), false);
+    });
+  }
+
+  function centerRoomStage() {
+    var stage = $('#room-stage');
+    var wrap = $('.room-svg-wrap');
+    if (!stage || !wrap) return;
+    if (stage.scrollWidth > stage.clientWidth + 4) {
+      stage.scrollLeft = Math.max(0, (wrap.scrollWidth - stage.clientWidth) / 2);
+    }
+  }
+
+  function renderRoomChips() {
+    var box = $('#room-chips');
+    if (!box) return;
+    var order = ['career', 'beauty', 'studio', 'archive', 'lounge', 'meeting'];
+    box.innerHTML = order.map(function (key) {
+      var meta = ROOM_ZONES[key];
+      var n = '';
+      if (meta.cats) {
+        n = D().items.filter(function (it) { return meta.cats.indexOf(it.cat) >= 0; }).length;
+      } else if (key === 'meeting') {
+        n = app.state.messages.length ? app.state.messages.length : '→';
+      }
+      return '<button type="button" class="room-chip" data-zone="' + key + '">' +
+        '<span class="rc-ico" aria-hidden="true">' + meta.icon + '</span>' +
+        '<span class="rc-name">' + esc(meta.name) + '</span>' +
+        '<span class="rc-n">' + (n === '' ? '→' : n) + '</span></button>';
+    }).join('');
+  }
+
+  function renderRoomLive() {
+    var member = app.state.members[0];
+    var text = $('#room-live-text');
+    var dot = $('.room-live-dot');
+    if (!member) return;
+    if (text) text.textContent = member.name + ' · ' + (STATE_LABEL[member.state] || '대기 중') +
+      (member.bubble ? ' — ' + member.bubble : '');
+    if (dot) dot.setAttribute('data-state', member.state);
+    var rl = $('.rl-dot');
+    if (rl) rl.setAttribute('data-state', member.state);
+  }
+
+  function bindRoom() {
+    var stage = $('#room-stage');
+    if (!stage) return;
+    stage.addEventListener('click', function (e) {
+      var zone = e.target.closest('.rzone');
+      if (zone) openRoomZone(zone.getAttribute('data-zone'));
+    });
+    stage.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      var zone = e.target.closest('.rzone');
+      if (!zone) return;
+      e.preventDefault();
+      openRoomZone(zone.getAttribute('data-zone'));
+    });
+    stage.addEventListener('mouseover', function (e) {
+      var zone = e.target.closest('.rzone');
+      if (zone) setHot(zone.getAttribute('data-zone'), true);
+    });
+    stage.addEventListener('mouseout', function (e) {
+      var zone = e.target.closest('.rzone');
+      if (zone) setHot(zone.getAttribute('data-zone'), false);
+    });
+    var chips = $('#room-chips');
+    if (chips) {
+      chips.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-zone]');
+        if (btn) openRoomZone(btn.getAttribute('data-zone'));
+      });
+    }
+  }
+
+  /* ── 렌더: 자리(좌석) ────────────────────── */
 
   function zoneTone(status) {
     var s = String(status || '');
@@ -439,8 +888,8 @@
     return 'busy';
   }
 
-  function renderZones() {
-    var wrap = $('#floorplan');
+  function renderSeats() {
+    var wrap = $('#seats');
     if (!wrap) return;
     var pickle = app.state.members[0] || null;
 
@@ -449,13 +898,12 @@
       var tone = zoneTone(zone.status);
       var occupant = '';
       if (meta.id === 'desk' && pickle) {
-        occupant = '<span class="zone-occupant">' +
-          '<span class="mini-ava">' + esc(pickle.initial) + '</span>' + esc(pickle.name) + '</span>';
+        occupant = '<span class="zone-occupant"><span class="mini-ava">' + esc(pickle.initial) + '</span>' + esc(pickle.name) + '</span>';
       }
       return '' +
         '<button type="button" class="zone' + (meta.wide ? ' zone-wide' : '') +
           (tone === 'busy' ? ' is-busy' : tone === 'away' ? ' is-away' : '') + '"' +
-          ' data-zone="' + esc(meta.id) + '" aria-label="' + esc(meta.name + ' 상태 바꾸기') + '">' +
+          ' data-seat="' + esc(meta.id) + '" aria-label="' + esc(meta.name + ' 상태 바꾸기') + '">' +
           '<span class="zone-top"><span class="zone-ico" aria-hidden="true">' + meta.icon + '</span>' +
             '<span class="zone-name">' + esc(meta.name) + '</span></span>' +
           '<span class="zone-status">' + esc(zone.status || '상태 없음') + '</span>' +
@@ -464,6 +912,8 @@
         '</button>';
     }).join('');
   }
+
+  /* ── 렌더: 멤버 ──────────────────────────── */
 
   function renderMembers() {
     var wrap = $('#members');
@@ -497,6 +947,7 @@
     }
 
     wrap.innerHTML = html;
+    renderRoomLive();
   }
 
   /* ── 렌더: 회의실 ────────────────────────── */
@@ -537,9 +988,7 @@
     });
 
     if (!list.length) {
-      var msg = app.state.messages.length
-        ? '이 종류의 글은 아직 없어요.'
-        : '아직 회의실이 조용해요.';
+      var msg = app.state.messages.length ? '이 종류의 글은 아직 없어요.' : '아직 회의실이 조용해요.';
       board.innerHTML = '<div class="empty"><strong>' + esc(msg) + '</strong>' +
         '위에 안건이나 메모를 남기면, 함께 쓰는 피클에게도 보여요.</div>';
       return;
@@ -632,20 +1081,22 @@
   /* ── 전체 렌더 ───────────────────────────── */
 
   function renderAll() {
-    renderZones();
+    renderSeats();
     renderMembers();
     renderAuthorSelects();
     renderMeeting();
     renderWork();
+    renderRoomChips();
+    if (window.PICKLE_DATA) renderDashboard();
     updateFooter();
   }
 
   /* ── 탭 ──────────────────────────────────── */
 
-  var TAB_IDS = ['office', 'meeting', 'work'];
+  var TAB_IDS = ['dashboard', 'office', 'meeting', 'work'];
 
   function selectTab(id) {
-    if (TAB_IDS.indexOf(id) < 0) id = 'office';
+    if (TAB_IDS.indexOf(id) < 0) id = 'dashboard';
     TAB_IDS.forEach(function (key) {
       var tab = $('#tab-' + key);
       var panel = $('#panel-' + key);
@@ -657,6 +1108,10 @@
       panel.hidden = !on;
       panel.classList.toggle('is-active', on);
     });
+    if (id === 'office') {
+      centerRoomStage();
+      setTimeout(centerRoomStage, 120);
+    }
     try {
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, '', '#' + id);
@@ -696,9 +1151,9 @@
     closeModal(id);
   }
 
-  /* ── 자리(존) 편집 ───────────────────────── */
+  /* ── 자리(좌석) 편집 ─────────────────────── */
 
-  function openZone(zoneId) {
+  function openSeat(zoneId) {
     var meta = ZONE_META.filter(function (z) { return z.id === zoneId; })[0];
     if (!meta) return;
     var zone = app.state.zones[zoneId] || { status: '', note: '' };
@@ -721,7 +1176,7 @@
     zone.status = clampText($('#zone-status').value, 40) || '비어 있음';
     zone.note = clampText($('#zone-note').value, 200);
     save();
-    renderZones();
+    renderSeats();
     closeModal('zone');
     toast('자리 상태를 저장했어요');
   }
@@ -766,19 +1221,14 @@
       existing.bubble = bubble;
     } else {
       app.state.members.push({
-        id: uid('m'),
-        name: name,
-        initial: initial,
-        state: state,
-        bubble: bubble,
-        role: '합류한 피클',
-        fixed: false
+        id: uid('m'), name: name, initial: initial, state: state, bubble: bubble,
+        role: '합류한 피클', fixed: false
       });
     }
 
     save();
     renderMembers();
-    renderZones();
+    renderSeats();
     renderAuthorSelects();
     renderMeeting();
     closeModal('member');
@@ -810,16 +1260,13 @@
     }
     var author = $('#msg-author').value || '피클이';
     app.state.messages.unshift({
-      id: uid('msg'),
-      author: author,
-      kind: currentKind,
-      text: text,
-      createdAt: Date.now()
+      id: uid('msg'), author: author, kind: currentKind, text: text, createdAt: Date.now()
     });
     save();
     $('#msg-text').value = '';
     $('#msg-counter').textContent = '0 / 300';
     renderMeeting();
+    renderRoomChips();
     toast('회의실에 남겼어요');
   }
 
@@ -830,6 +1277,7 @@
     app.state.messages = app.state.messages.filter(function (m) { return m.id !== id; });
     save();
     renderMeeting();
+    renderRoomChips();
     toast('글을 지웠어요');
   }
 
@@ -843,12 +1291,8 @@
       return;
     }
     app.state.tasks.unshift({
-      id: uid('task'),
-      title: title,
-      owner: $('#task-owner').value || '',
-      col: 'todo',
-      createdAt: Date.now(),
-      movedAt: Date.now()
+      id: uid('task'), title: title, owner: $('#task-owner').value || '',
+      col: 'todo', createdAt: Date.now(), movedAt: Date.now()
     });
     save();
     $('#task-title').value = '';
@@ -908,10 +1352,7 @@
   function testDb() {
     var clean = normalizeDbUrl($('#db-url').value);
     var problem = validateDbUrl(clean);
-    if (problem) {
-      dbStatus(problem, 'err');
-      return;
-    }
+    if (problem) { dbStatus(problem, 'err'); return; }
     dbStatus('연결을 확인하는 중…', 'busy');
     remoteGet(clean).then(function (remote) {
       if (remote && typeof remote === 'object') {
@@ -927,10 +1368,7 @@
   function doConnect() {
     var clean = normalizeDbUrl($('#db-url').value);
     var problem = validateDbUrl(clean);
-    if (problem) {
-      dbStatus(problem, 'err');
-      return;
-    }
+    if (problem) { dbStatus(problem, 'err'); return; }
     dbStatus('연결하는 중…', 'busy');
     connect(clean).then(function () {
       dbStatus('실시간 DB에 연결됐어요. 이제 이 페이지를 여는 모든 피클이 같은 내용을 봅니다.', 'ok');
@@ -992,12 +1430,89 @@
       });
     });
 
-    // 오피스 맵
-    var floor = $('#floorplan');
-    if (floor) {
-      floor.addEventListener('click', function (e) {
-        var zone = e.target.closest('[data-zone]');
-        if (zone) openZone(zone.getAttribute('data-zone'));
+    // 대시보드: KPI
+    var kpis = $('#kpis');
+    if (kpis) {
+      kpis.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-kpi]');
+        if (!btn) return;
+        var key = btn.getAttribute('data-kpi');
+        setDash({ status: app.dash.status === key ? 'all' : key }, { scroll: true });
+      });
+    }
+
+    // 대시보드: 상태 칩
+    var statusChips = $('#status-chips');
+    if (statusChips) {
+      statusChips.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-status]');
+        if (!btn) return;
+        setDash({ status: btn.getAttribute('data-status') });
+      });
+    }
+
+    // 대시보드: 분류 칩 (다중 선택)
+    var catChips = $('#cat-chips');
+    if (catChips) {
+      catChips.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-cat]');
+        if (!btn) return;
+        var id = btn.getAttribute('data-cat');
+        var next = app.dash.cats.slice();
+        var at = next.indexOf(id);
+        if (at >= 0) next.splice(at, 1); else next.push(id);
+        setDash({ cats: next });
+      });
+    }
+
+    // 대시보드: 검색
+    var q = $('#dash-q');
+    if (q) {
+      var timer = null;
+      q.addEventListener('input', function () {
+        var clearBtn = $('#dash-q-clear');
+        if (clearBtn) clearBtn.hidden = !q.value;
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function () { setDash({ q: q.value.trim() }); }, 140);
+      });
+      q.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { q.value = ''; setDash({ q: '' }); }
+      });
+    }
+    var qClear = $('#dash-q-clear');
+    if (qClear) {
+      qClear.addEventListener('click', function () {
+        var input = $('#dash-q');
+        if (input) { input.value = ''; input.focus(); }
+        qClear.hidden = true;
+        setDash({ q: '' });
+      });
+    }
+
+    var reset = $('#dash-reset');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        var input = $('#dash-q');
+        if (input) input.value = '';
+        var clearBtn = $('#dash-q-clear');
+        if (clearBtn) clearBtn.hidden = true;
+        setDash({ status: 'all', cats: [], q: '' });
+      });
+    }
+
+    var banner = $('#cat-banner');
+    if (banner) {
+      banner.addEventListener('click', function (e) {
+        if (e.target.closest('#banner-x')) setDash({ cats: [] });
+      });
+    }
+
+    // 자리(좌석)
+    var seats = $('#seats');
+    if (seats) {
+      seats.addEventListener('click', function (e) {
+        var seat = e.target.closest('[data-seat]');
+        if (seat) openSeat(seat.getAttribute('data-seat'));
       });
     }
 
@@ -1013,19 +1528,14 @@
 
     // 회의실
     var msgForm = $('#msg-form');
-    if (msgForm) {
-      msgForm.addEventListener('submit', function (e) { e.preventDefault(); submitMessage(); });
-    }
+    if (msgForm) msgForm.addEventListener('submit', function (e) { e.preventDefault(); submitMessage(); });
     var msgText = $('#msg-text');
     if (msgText) {
       msgText.addEventListener('input', function () {
         $('#msg-counter').textContent = msgText.value.length + ' / 300';
       });
       msgText.addEventListener('keydown', function (e) {
-        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-          e.preventDefault();
-          submitMessage();
-        }
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); submitMessage(); }
       });
     }
     var kindChips = $('#kind-chips');
@@ -1034,9 +1544,7 @@
         var chip = e.target.closest('[data-kind]');
         if (!chip) return;
         currentKind = chip.getAttribute('data-kind');
-        $all('.chip', kindChips).forEach(function (c) {
-          c.classList.toggle('is-active', c === chip);
-        });
+        $all('.chip', kindChips).forEach(function (c) { c.classList.toggle('is-active', c === chip); });
       });
     }
     var filters = $('#msg-filters');
@@ -1045,9 +1553,7 @@
         var btn = e.target.closest('[data-filter]');
         if (!btn) return;
         app.filter = btn.getAttribute('data-filter');
-        $all('.filter', filters).forEach(function (f) {
-          f.classList.toggle('is-active', f === btn);
-        });
+        $all('.filter', filters).forEach(function (f) { f.classList.toggle('is-active', f === btn); });
         renderMeeting();
       });
     }
@@ -1061,18 +1567,13 @@
 
     // 작업실
     var taskForm = $('#task-form');
-    if (taskForm) {
-      taskForm.addEventListener('submit', function (e) { e.preventDefault(); addTask(); });
-    }
+    if (taskForm) taskForm.addEventListener('submit', function (e) { e.preventDefault(); addTask(); });
 
     var kanban = $('#kanban');
     if (kanban) {
       kanban.addEventListener('click', function (e) {
         var mv = e.target.closest('[data-task-move]');
-        if (mv) {
-          moveTask(mv.getAttribute('data-task-move'), Number(mv.getAttribute('data-dir')));
-          return;
-        }
+        if (mv) { moveTask(mv.getAttribute('data-task-move'), Number(mv.getAttribute('data-dir'))); return; }
         var del = e.target.closest('[data-task-del]');
         if (del) deleteTask(del.getAttribute('data-task-del'));
       });
@@ -1116,7 +1617,6 @@
     $all('[data-close]').forEach(function (el) {
       el.addEventListener('click', function () { closeModal(el.getAttribute('data-close')); });
     });
-
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') closeTopModal();
     });
@@ -1141,7 +1641,7 @@
       });
     }
 
-    // 자리
+    // 자리 저장
     var zoneSave = $('#btn-zone-save');
     if (zoneSave) zoneSave.addEventListener('click', saveZone);
     var zoneSuggest = $('#zone-suggest');
@@ -1167,9 +1667,9 @@
       toast('다른 탭의 내용을 반영했어요');
     });
 
-    // 주소의 #해시로 방을 바로 열기 (#meeting, #work)
+    // 주소의 #해시로 화면 바로 열기
     window.addEventListener('hashchange', function () {
-      selectTab(window.location.hash.replace('#', '') || 'office');
+      selectTab(window.location.hash.replace('#', '') || 'dashboard');
     });
 
     // 화면 복귀 시 즉시 확인
@@ -1189,23 +1689,21 @@
   /* ── 시작 ────────────────────────────────── */
 
   function start() {
-    var label = $('#today-label');
-    if (label) {
-      var now = new Date();
-      label.textContent = now.getFullYear() + '.' + pad2(now.getMonth() + 1) + '.' + pad2(now.getDate()) +
-        ' (' + ['일', '월', '화', '수', '목', '금', '토'][now.getDay()] + ')';
-    }
-
     loadLocal();
     try { app.dbUrl = normalizeDbUrl(localStorage.getItem(DB_KEY) || ''); } catch (e) { app.dbUrl = ''; }
 
     renderAll();
+    buildRoomLabels();
+    bindRoom();
     bind();
+    centerRoomStage();
+    setTimeout(centerRoomStage, 120);
+    window.addEventListener('resize', centerRoomStage);
 
     if (window.location.hash) {
       selectTab(window.location.hash.replace('#', ''));
     } else {
-      selectTab('office');
+      selectTab('dashboard');
     }
 
     if (app.dbUrl) {
