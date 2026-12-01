@@ -496,7 +496,9 @@
 
   function matchQuery(item, q) {
     if (!q) return true;
+    var linkText = (item.links || []).map(function (l) { return l.label; }).join(' ');
     var hay = (item.title + ' ' + (item.detail || '') + ' ' + (item.tags || []).join(' ') + ' ' +
+      (item.location || '') + ' ' + linkText + ' ' +
       (catById(item.cat) ? catById(item.cat).name : '')).toLowerCase();
     return hay.indexOf(q.toLowerCase()) >= 0;
   }
@@ -611,6 +613,16 @@
     }).join('');
   }
 
+  function itemLinks(it) {
+    var links = it.links || [];
+    if (!links.length) return '';
+    return '<div class="item-links">' + links.map(function (l) {
+      return '<a class="item-link" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer" ' +
+        'title="' + esc(l.label) + ' — 새 창에서 열기">' +
+        '<span class="il-ico" aria-hidden="true">↗</span>' + esc(l.label) + '</a>';
+    }).join('') + '</div>';
+  }
+
   function itemCard(it) {
     var cat = catById(it.cat);
     var due = dueLabel(it);
@@ -621,6 +633,13 @@
       var diff = dayDiff(parseDate(it.due));
       if (diff !== null && diff <= 2) dueCls = ' is-soon';
     }
+    var hasFoot = !!(it.location || (it.links && it.links.length));
+    var foot = hasFoot ? '' +
+      '<div class="item-foot">' +
+        (it.location ? '<p class="item-loc"><span class="item-loc-tag">위치</span>' +
+          '<span class="item-loc-text">' + esc(it.location) + '</span></p>' : '') +
+        itemLinks(it) +
+      '</div>' : '';
     return '' +
       '<article class="item item-' + esc(it.status) + '" data-item="' + esc(it.id) + '">' +
         '<div class="item-top">' +
@@ -631,6 +650,7 @@
         '<h4 class="item-title">' + esc(it.title) + '</h4>' +
         (it.detail ? '<p class="item-detail">' + esc(it.detail) + '</p>' : '') +
         (tags ? '<div class="item-tags">' + tags + '</div>' : '') +
+        foot +
       '</article>';
   }
 
@@ -1688,9 +1708,68 @@
 
   /* ── 시작 ────────────────────────────────── */
 
+  /* ── 주소로 DB 연결 (?db=...) ─────────────── */
+
+  function readDbParam() {
+    try {
+      var params = new URLSearchParams(window.location.search);
+      var raw = params.get('db');
+      return raw ? normalizeDbUrl(raw) : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function clearDbParam() {
+    try {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+      }
+    } catch (e) { /* file:// 등에서 무시 */ }
+  }
+
+  function connectStored() {
+    if (!app.dbUrl) {
+      setMode('local', '로컬 저장 모드');
+      return;
+    }
+    setMode('syncing', '연결 확인 중…');
+    pollOnce().then(function () {
+      setMode('live', '실시간 연결됨');
+      startPolling();
+    }).catch(function () {
+      setMode('error', '연결 오류');
+    });
+  }
+
+  function connectFromParam(url) {
+    var problem = validateDbUrl(url);
+    if (problem) {
+      clearDbParam();
+      toast('주소의 DB 연결 주소를 쓸 수 없어요 — ' + problem);
+      connectStored();
+      return;
+    }
+    setMode('syncing', '연결 확인 중…');
+    connect(url).then(function () {
+      clearDbParam();
+      toast('주소에 담긴 DB로 연결했어요');
+    }).catch(function (err) {
+      clearDbParam();
+      toast('주소의 DB에 연결하지 못했어요 — ' + (err.message || '연결 오류'));
+      if (app.dbUrl) {
+        connectStored();
+      } else {
+        setMode('local', '로컬 저장 모드');
+      }
+    });
+  }
+
   function start() {
     loadLocal();
     try { app.dbUrl = normalizeDbUrl(localStorage.getItem(DB_KEY) || ''); } catch (e) { app.dbUrl = ''; }
+
+    var paramDb = readDbParam();
 
     renderAll();
     buildRoomLabels();
@@ -1706,17 +1785,8 @@
       selectTab('dashboard');
     }
 
-    if (app.dbUrl) {
-      setMode('syncing', '연결 확인 중…');
-      pollOnce().then(function () {
-        setMode('live', '실시간 연결됨');
-        startPolling();
-      }).catch(function () {
-        setMode('error', '연결 오류');
-      });
-    } else {
-      setMode('local', '로컬 저장 모드');
-    }
+    if (paramDb) connectFromParam(paramDb);
+    else connectStored();
   }
 
   if (document.readyState === 'loading') {
